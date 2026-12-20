@@ -25,3 +25,5 @@ anchor-lang = "1.0.2"
 ephemeral-rollups-sdk = { version = "0.18", features = ["anchor", "vrf"] }
 # Anchor 1.2 no longer re-exports solana_program::hash; used for commit-reveal hashes.
 solana-sha256-hasher = "3.1"
+# Required by #[account(zero_copy)] in Anchor 1.2; min_const_generics allows arrays > 32.
+bytemuck = { version = "1", features = ["derive", "min_const_generics"] }
