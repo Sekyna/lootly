@@ -127,7 +127,7 @@ pub struct CreateTournament<'info> {
 
 #[allow(clippy::too_many_arguments)]
 pub fn create_tournament<'info>(
-    ctx: Context<'_, '_, 'info, 'info, CreateTournament<'info>>,
+    ctx: Context<'info, CreateTournament<'info>>,
     name: String,
     format: u8,
     private_picks: bool,

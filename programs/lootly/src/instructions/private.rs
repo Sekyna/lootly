@@ -7,7 +7,7 @@
 //! with the MagicBlock permission program (see ARCHITECTURE.md §5).
 
 use anchor_lang::prelude::*;
-use anchor_lang::solana_program::hash::hashv;
+use solana_sha256_hasher::hashv;
 
 use crate::constants::*;
 use crate::errors::LootlyError;

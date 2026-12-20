@@ -23,3 +23,5 @@ anchor-debug = []
 anchor-lang = "1.0.2"
 # Pinned to 0.18.x per docs.magicblock.gg: 0.20 targets validator 2.0 only and its #[vrf] macro fails.
 ephemeral-rollups-sdk = { version = "0.18", features = ["anchor", "vrf"] }
+# Anchor 1.2 no longer re-exports solana_program::hash; used for commit-reveal hashes.
+solana-sha256-hasher = "3.1"

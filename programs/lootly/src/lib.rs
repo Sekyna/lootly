@@ -18,7 +18,7 @@ pub mod state;
 
 pub use instructions::*;
 
-declare_id!("CkPNt3bUfMkvTPwnDRE2r61RyELQs9ynxM6MwTeYQjCC");
+declare_id!("6MqbRfJNNWHJeRjn46agUwhPtGozZAUZYmPJkubgojQw");
 
 #[ephemeral]
 #[program]
@@ -37,7 +37,7 @@ pub mod lootly {
     }
     #[allow(clippy::too_many_arguments)]
     pub fn create_tournament<'info>(
-        ctx: Context<'_, '_, 'info, 'info, CreateTournament<'info>>,
+        ctx: Context<'info, CreateTournament<'info>>,
         name: String,
         format: u8,
         private_picks: bool,

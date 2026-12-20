@@ -94,7 +94,7 @@ pub fn buy_card(ctx: Context<BuyCard>) -> Result<()> {
     let price = ctx.accounts.listing.price_lamports;
     transfer(
         CpiContext::new(
-            ctx.accounts.system_program.to_account_info(),
+            ctx.accounts.system_program.key(),
             Transfer { from: ctx.accounts.buyer.to_account_info(), to: ctx.accounts.seller.to_account_info() },
         ),
         price,
