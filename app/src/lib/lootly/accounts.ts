@@ -72,20 +72,21 @@ export interface TournamentAcc {
   id: bigint; name: string; format: number; privatePicks: boolean; startTs: number; endTs: number;
   entryFee: bigint; prizePool: bigint; markets: PublicKey[]; entries: EntryAcc[]; prizeClaimed: number;
 }
+/** Zero-copy #[repr(C)] layout (state.rs): 8-byte disc + 3168 bytes. */
+export const TOURNAMENT_SIZE = 8 + 3168;
 export function decodeTournament(d: Uint8Array): TournamentAcc {
   const r = reader("Tournament", d);
-  const id = r.u64(), name = r.fixedStr(48), format = r.u8(), privatePicks = r.bool();
-  const startTs = Number(r.i64()), endTs = Number(r.i64()), entryFee = r.u64(), prizePool = r.u64();
-  const marketCount = r.u8();
+  const id = r.u64(), startTs = Number(r.i64()), endTs = Number(r.i64()), entryFee = r.u64(), prizePool = r.u64();
+  const name = r.fixedStr(48);
   const all: PublicKey[] = [];
   for (let i = 0; i < 8; i++) all.push(r.pubkey());
-  const entryCount = r.u8();
-  const entries: EntryAcc[] = [];
+  const raw: EntryAcc[] = [];
   for (let i = 0; i < 64; i++) {
-    const e = { player: r.pubkey(), points: r.u32(), correct: r.u16(), streak: r.u16(), nextIdx: r.u8() };
-    if (i < entryCount) entries.push(e);
+    raw.push({ player: r.pubkey(), points: r.u32(), correct: r.u16(), streak: r.u16(), nextIdx: r.u8() });
+    r.skip(3); // padding
   }
-  return { id, name, format, privatePicks, startTs, endTs, entryFee, prizePool, markets: all.slice(0, marketCount), entries, prizeClaimed: r.u8() };
+  const format = r.u8(), privatePicks = r.u8() === 1, marketCount = r.u8(), entryCount = r.u8(), prizeClaimed = r.u8();
+  return { id, name, format, privatePicks, startTs, endTs, entryFee, prizePool, markets: all.slice(0, marketCount), entries: raw.slice(0, entryCount), prizeClaimed };
 }
 
 export interface CommitAcc { player: PublicKey; hash: Uint8Array; revealed: number }
@@ -93,6 +94,7 @@ export interface PrivateRoundAcc { tournament: PublicKey; market: PublicKey; ind
 export function decodePrivateRound(d: Uint8Array): PrivateRoundAcc {
   const r = reader("PrivateRound", d);
   const tournament = r.pubkey(), market = r.pubkey(), index = r.u8(), count = r.u8();
+  r.u8(); // bump (zero-copy layout keeps it before the commits)
   const commits: CommitAcc[] = [];
   for (let i = 0; i < 64; i++) {
     const c = { player: r.pubkey(), hash: r.bytes(32), revealed: r.u8() };

@@ -22,7 +22,10 @@ pub struct Config {
     pub treasury_bump: u8,
 }
 
-#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, InitSpace)]
+// Zero-copy accounts (CardSet, Tournament, PrivateRound) are read in place instead of being
+// copied onto the 4 KB SBF stack. Layouts are #[repr(C)] with explicit padding and no bools,
+// mirrored byte-for-byte by app/src/lib/lootly/accounts.ts.
+#[zero_copy]
 pub struct CardTemplate {
     pub rarity: u8,
     pub category: u8,
@@ -30,8 +33,7 @@ pub struct CardTemplate {
     pub uri: [u8; URI_LEN],
 }
 
-#[account]
-#[derive(InitSpace)]
+#[account(zero_copy)]
 pub struct CardSet {
     pub count: u8,
     pub bump: u8,
@@ -179,7 +181,7 @@ pub struct Market {
     pub bump: u8,
 }
 
-#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, InitSpace)]
+#[zero_copy]
 pub struct Entry {
     pub player: Pubkey, // wallet
     pub points: u32,
@@ -187,6 +189,7 @@ pub struct Entry {
     pub streak: u16,
     /// Index of the next tournament market to score (scoring is strictly in order).
     pub next_idx: u8,
+    pub _pad: [u8; 3],
 }
 
 pub mod tournament_format {
@@ -196,27 +199,28 @@ pub mod tournament_format {
     pub const SPECIAL_EVENT: u8 = 3;
 }
 
-#[account]
-#[derive(InitSpace)]
+#[account(zero_copy)]
 pub struct Tournament {
     pub id: u64,
-    pub name: [u8; TOURNAMENT_NAME_LEN],
-    pub format: u8,
-    pub private_picks: bool,
     pub start_ts: i64,
     pub end_ts: i64,
     pub entry_fee: u64,
     pub prize_pool: u64,
-    pub market_count: u8,
+    pub name: [u8; TOURNAMENT_NAME_LEN],
     pub markets: [Pubkey; MAX_TOURNAMENT_MARKETS],
-    pub entry_count: u8,
     pub entries: [Entry; MAX_ENTRIES],
+    pub format: u8,
+    /// 1 = blind picks (commit-reveal), 0 = public positions.
+    pub private_picks: u8,
+    pub market_count: u8,
+    pub entry_count: u8,
     /// Bit i set once rank i's prize is claimed.
     pub prize_claimed: u8,
     pub bump: u8,
+    pub _pad: [u8; 2],
 }
 
-#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, InitSpace)]
+#[zero_copy]
 pub struct Commit {
     pub player: Pubkey,
     pub hash: [u8; 32],
@@ -224,15 +228,14 @@ pub struct Commit {
     pub revealed: u8,
 }
 
-#[account]
-#[derive(InitSpace)]
+#[account(zero_copy)]
 pub struct PrivateRound {
     pub tournament: Pubkey,
     pub market: Pubkey,
     pub index: u8,
     pub count: u8,
-    pub commits: [Commit; MAX_COMMITS],
     pub bump: u8,
+    pub commits: [Commit; MAX_COMMITS],
 }
 
 // ============================================================================
@@ -251,3 +254,11 @@ pub fn trimmed(bytes: &[u8]) -> &str {
     let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
     core::str::from_utf8(&bytes[..end]).unwrap_or("")
 }
+
+// Compile-time layout checks (sizes the TS decoders assume).
+const _: () = assert!(core::mem::size_of::<CardTemplate>() == 130);
+const _: () = assert!(core::mem::size_of::<CardSet>() == 2 + 130 * MAX_TEMPLATES);
+const _: () = assert!(core::mem::size_of::<Entry>() == 44);
+const _: () = assert!(core::mem::size_of::<Tournament>() == 3168);
+const _: () = assert!(core::mem::size_of::<Commit>() == 65);
+const _: () = assert!(core::mem::size_of::<PrivateRound>() == 67 + 65 * MAX_COMMITS);

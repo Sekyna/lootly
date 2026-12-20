@@ -117,11 +117,11 @@ pub struct CreateTournament<'info> {
     #[account(
         init,
         payer = admin,
-        space = 8 + Tournament::INIT_SPACE,
+        space = 8 + core::mem::size_of::<Tournament>(),
         seeds = [TOURNAMENT_SEED, config.next_tournament_id.to_le_bytes().as_ref()],
         bump
     )]
-    pub tournament: Box<Account<'info, Tournament>>,
+    pub tournament: AccountLoader<'info, Tournament>,
     pub system_program: Program<'info, System>,
 }
 
@@ -140,7 +140,7 @@ pub fn create_tournament<'info>(
     let n = ctx.remaining_accounts.len();
     require!(n > 0 && n <= MAX_TOURNAMENT_MARKETS, LootlyError::TooManyMarkets);
     let config = &mut ctx.accounts.config;
-    let t = &mut ctx.accounts.tournament;
+    let mut t = ctx.accounts.tournament.load_init()?;
     for (i, acc) in ctx.remaining_accounts.iter().enumerate() {
         // Validates owner + discriminator.
         let _m: Account<Market> = Account::try_from(acc)?;
@@ -149,7 +149,7 @@ pub fn create_tournament<'info>(
     t.id = config.next_tournament_id;
     t.name = fixed::<TOURNAMENT_NAME_LEN>(&name)?;
     t.format = format;
-    t.private_picks = private_picks;
+    t.private_picks = private_picks as u8;
     t.start_ts = start_ts;
     t.end_ts = end_ts;
     t.entry_fee = entry_fee;
@@ -173,24 +173,25 @@ pub struct CreatePrivateRound<'info> {
     pub admin: Signer<'info>,
     #[account(seeds = [CONFIG_SEED], bump = config.bump, has_one = admin @ LootlyError::NotAdmin)]
     pub config: Account<'info, Config>,
-    pub tournament: Box<Account<'info, Tournament>>,
+    pub tournament: AccountLoader<'info, Tournament>,
     #[account(
         init,
         payer = admin,
-        space = 8 + PrivateRound::INIT_SPACE,
+        space = 8 + core::mem::size_of::<PrivateRound>(),
         seeds = [PRIVATE_SEED, tournament.key().as_ref(), &[index]],
         bump
     )]
-    pub round: Box<Account<'info, PrivateRound>>,
+    pub round: AccountLoader<'info, PrivateRound>,
     pub system_program: Program<'info, System>,
 }
 
 pub fn create_private_round(ctx: Context<CreatePrivateRound>, index: u8) -> Result<()> {
-    let t = &ctx.accounts.tournament;
-    require!(t.private_picks, LootlyError::NotPrivate);
+    let tkey = ctx.accounts.tournament.key();
+    let t = ctx.accounts.tournament.load()?;
+    require!(t.private_picks == 1, LootlyError::NotPrivate);
     require!(index < t.market_count, LootlyError::WrongMarket);
-    let r = &mut ctx.accounts.round;
-    r.tournament = t.key();
+    let mut r = ctx.accounts.round.load_init()?;
+    r.tournament = tkey;
     r.market = t.markets[index as usize];
     r.index = index;
     r.count = 0;
@@ -207,14 +208,15 @@ pub struct CreateCardSet<'info> {
     pub admin: Signer<'info>,
     #[account(seeds = [CONFIG_SEED], bump = config.bump, has_one = admin @ LootlyError::NotAdmin)]
     pub config: Account<'info, Config>,
-    #[account(init, payer = admin, space = 8 + CardSet::INIT_SPACE, seeds = [CARDSET_SEED], bump)]
-    pub card_set: Box<Account<'info, CardSet>>,
+    #[account(init, payer = admin, space = 8 + core::mem::size_of::<CardSet>(), seeds = [CARDSET_SEED], bump)]
+    pub card_set: AccountLoader<'info, CardSet>,
     pub system_program: Program<'info, System>,
 }
 
 pub fn create_card_set(ctx: Context<CreateCardSet>) -> Result<()> {
-    ctx.accounts.card_set.count = 0;
-    ctx.accounts.card_set.bump = ctx.bumps.card_set;
+    let mut set = ctx.accounts.card_set.load_init()?;
+    set.count = 0;
+    set.bump = ctx.bumps.card_set;
     Ok(())
 }
 
@@ -231,12 +233,12 @@ pub struct AddTemplates<'info> {
     pub admin: Signer<'info>,
     #[account(seeds = [CONFIG_SEED], bump = config.bump, has_one = admin @ LootlyError::NotAdmin)]
     pub config: Account<'info, Config>,
-    #[account(mut, seeds = [CARDSET_SEED], bump = card_set.bump)]
-    pub card_set: Box<Account<'info, CardSet>>,
+    #[account(mut, seeds = [CARDSET_SEED], bump = card_set.load()?.bump)]
+    pub card_set: AccountLoader<'info, CardSet>,
 }
 
 pub fn add_templates(ctx: Context<AddTemplates>, templates: Vec<TemplateArgs>) -> Result<()> {
-    let set = &mut ctx.accounts.card_set;
+    let mut set = ctx.accounts.card_set.load_mut()?;
     for t in templates {
         require!((set.count as usize) < MAX_TEMPLATES, LootlyError::CardSetFull);
         require!((t.rarity as usize) < RARITY_COUNT, LootlyError::BadPack);

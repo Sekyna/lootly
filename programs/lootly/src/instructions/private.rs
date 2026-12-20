@@ -20,31 +20,31 @@ pub fn commitment(market: &Pubkey, player: &Pubkey, choice: u8, salt: &[u8; 32])
 #[derive(Accounts)]
 pub struct CommitPick<'info> {
     pub owner: Signer<'info>,
-    #[account(seeds = [TOURNAMENT_SEED, tournament.id.to_le_bytes().as_ref()], bump = tournament.bump)]
-    pub tournament: Box<Account<'info, Tournament>>,
+    #[account(seeds = [TOURNAMENT_SEED, tournament.load()?.id.to_le_bytes().as_ref()], bump = tournament.load()?.bump)]
+    pub tournament: AccountLoader<'info, Tournament>,
     #[account(seeds = [MARKET_SEED, market.id.to_le_bytes().as_ref()], bump = market.bump)]
     pub market: Box<Account<'info, Market>>,
     #[account(
         mut,
-        seeds = [PRIVATE_SEED, tournament.key().as_ref(), &[round.index]],
-        bump = round.bump,
-        constraint = round.market == market.key() @ LootlyError::WrongMarket
+        seeds = [PRIVATE_SEED, tournament.key().as_ref(), &[round.load()?.index]],
+        bump = round.load()?.bump,
+        constraint = round.load()?.market == market.key() @ LootlyError::WrongMarket
     )]
-    pub round: Box<Account<'info, PrivateRound>>,
+    pub round: AccountLoader<'info, PrivateRound>,
 }
 
 pub fn commit_pick(ctx: Context<CommitPick>, hash: [u8; 32]) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
-    let t = &ctx.accounts.tournament;
+    let t = ctx.accounts.tournament.load()?;
     let m = &ctx.accounts.market;
     let owner = ctx.accounts.owner.key();
-    require!(t.private_picks, LootlyError::NotPrivate);
+    require!(t.private_picks == 1, LootlyError::NotPrivate);
     require!(m.status == market_status::OPEN && now < m.close_ts, LootlyError::MarketClosed);
     require!(
         t.entries[..t.entry_count as usize].iter().any(|e| e.player == owner),
         LootlyError::NotEntered
     );
-    let r = &mut ctx.accounts.round;
+    let mut r = ctx.accounts.round.load_mut()?;
     let n = r.count as usize;
     require!(!r.commits[..n].iter().any(|c| c.player == owner), LootlyError::AlreadyCommitted);
     require!(n < MAX_COMMITS, LootlyError::RoundFull);
@@ -60,11 +60,11 @@ pub struct RevealPick<'info> {
     pub market: Box<Account<'info, Market>>,
     #[account(
         mut,
-        seeds = [PRIVATE_SEED, round.tournament.as_ref(), &[round.index]],
-        bump = round.bump,
-        constraint = round.market == market.key() @ LootlyError::WrongMarket
+        seeds = [PRIVATE_SEED, round.load()?.tournament.as_ref(), &[round.load()?.index]],
+        bump = round.load()?.bump,
+        constraint = round.load()?.market == market.key() @ LootlyError::WrongMarket
     )]
-    pub round: Box<Account<'info, PrivateRound>>,
+    pub round: AccountLoader<'info, PrivateRound>,
 }
 
 pub fn reveal_pick(ctx: Context<RevealPick>, choice: u8, salt: [u8; 32]) -> Result<()> {
@@ -74,7 +74,7 @@ pub fn reveal_pick(ctx: Context<RevealPick>, choice: u8, salt: [u8; 32]) -> Resu
     require!(m.status != market_status::OPEN || now >= m.close_ts, LootlyError::RevealNotOpen);
     let owner = ctx.accounts.owner.key();
     let expected = commitment(&m.key(), &owner, choice, &salt);
-    let r = &mut ctx.accounts.round;
+    let mut r = ctx.accounts.round.load_mut()?;
     let n = r.count as usize;
     let c = r.commits[..n]
         .iter_mut()

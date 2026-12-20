@@ -10,13 +10,13 @@ pub struct EnterTournament<'info> {
     pub owner: Signer<'info>,
     #[account(mut, seeds = [PLAYER_SEED, owner.key().as_ref()], bump = player.bump, has_one = owner)]
     pub player: Box<Account<'info, Player>>,
-    #[account(mut, seeds = [TOURNAMENT_SEED, tournament.id.to_le_bytes().as_ref()], bump = tournament.bump)]
-    pub tournament: Box<Account<'info, Tournament>>,
+    #[account(mut, seeds = [TOURNAMENT_SEED, tournament.load()?.id.to_le_bytes().as_ref()], bump = tournament.load()?.bump)]
+    pub tournament: AccountLoader<'info, Tournament>,
 }
 
 pub fn enter_tournament(ctx: Context<EnterTournament>) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
-    let t = &mut ctx.accounts.tournament;
+    let mut t = ctx.accounts.tournament.load_mut()?;
     let player = &mut ctx.accounts.player;
     require!(now < t.end_ts, LootlyError::TournamentClosed);
     let n = t.entry_count as usize;
@@ -29,27 +29,28 @@ pub fn enter_tournament(ctx: Context<EnterTournament>) -> Result<()> {
     player.credits -= t.entry_fee;
     player.tournaments_entered = player.tournaments_entered.saturating_add(1);
     t.prize_pool = t.prize_pool.checked_add(t.entry_fee).ok_or(LootlyError::Overflow)?;
-    t.entries[n] = Entry { player: player.owner, points: 0, correct: 0, streak: 0, next_idx: 0 };
+    t.entries[n] = Entry { player: player.owner, points: 0, correct: 0, streak: 0, next_idx: 0, _pad: [0; 3] };
     t.entry_count += 1;
     Ok(())
 }
 
 #[derive(Accounts)]
 pub struct ScoreEntry<'info> {
-    #[account(mut, seeds = [TOURNAMENT_SEED, tournament.id.to_le_bytes().as_ref()], bump = tournament.bump)]
-    pub tournament: Box<Account<'info, Tournament>>,
+    #[account(mut, seeds = [TOURNAMENT_SEED, tournament.load()?.id.to_le_bytes().as_ref()], bump = tournament.load()?.bump)]
+    pub tournament: AccountLoader<'info, Tournament>,
     #[account(seeds = [MARKET_SEED, market.id.to_le_bytes().as_ref()], bump = market.bump)]
     pub market: Box<Account<'info, Market>>,
     #[account(seeds = [PLAYER_SEED, player.owner.as_ref()], bump = player.bump)]
     pub player: Box<Account<'info, Player>>,
     /// Required (and only read) for private-pick tournaments.
-    pub private_round: Option<Box<Account<'info, PrivateRound>>>,
+    pub private_round: Option<AccountLoader<'info, PrivateRound>>,
 }
 
 /// Permissionless and deterministic: scores the *next* market (in tournament order) for
 /// one entry. Ordered scoring means callers cannot reorder results to farm streak bonuses.
 pub fn score_entry(ctx: Context<ScoreEntry>) -> Result<()> {
-    let t = &mut ctx.accounts.tournament;
+    let tkey = ctx.accounts.tournament.key();
+    let mut t = ctx.accounts.tournament.load_mut()?;
     let market = &ctx.accounts.market;
     let player = &ctx.accounts.player;
     require!(market.status == market_status::FINALIZED, LootlyError::NotFinalized);
@@ -64,9 +65,10 @@ pub fn score_entry(ctx: Context<ScoreEntry>) -> Result<()> {
 
     let mut e = t.entries[ei];
     if market.outcome != side::VOID {
-        let earned = if t.private_picks {
-            let round = ctx.accounts.private_round.as_ref().ok_or(LootlyError::MissingPrivateRound)?;
-            require_keys_eq!(round.tournament, t.key(), LootlyError::WrongMarket);
+        let earned = if t.private_picks == 1 {
+            let loader = ctx.accounts.private_round.as_ref().ok_or(LootlyError::MissingPrivateRound)?;
+            let round = loader.load()?;
+            require_keys_eq!(round.tournament, tkey, LootlyError::WrongMarket);
             require_keys_eq!(round.market, market.key(), LootlyError::WrongMarket);
             round.commits[..round.count as usize]
                 .iter()
@@ -88,7 +90,7 @@ pub fn score_entry(ctx: Context<ScoreEntry>) -> Result<()> {
     }
     e.next_idx += 1;
     t.entries[ei] = e;
-    emit!(EntryScored { tournament: t.key(), player: player.owner, market: market.key(), points: e.points });
+    emit!(EntryScored { tournament: tkey, player: player.owner, market: market.key(), points: e.points });
     Ok(())
 }
 
@@ -97,20 +99,19 @@ pub struct ClaimPrize<'info> {
     pub owner: Signer<'info>,
     #[account(mut, seeds = [PLAYER_SEED, owner.key().as_ref()], bump = player.bump, has_one = owner)]
     pub player: Box<Account<'info, Player>>,
-    #[account(mut, seeds = [TOURNAMENT_SEED, tournament.id.to_le_bytes().as_ref()], bump = tournament.bump)]
-    pub tournament: Box<Account<'info, Tournament>>,
+    #[account(mut, seeds = [TOURNAMENT_SEED, tournament.load()?.id.to_le_bytes().as_ref()], bump = tournament.load()?.bump)]
+    pub tournament: AccountLoader<'info, Tournament>,
 }
 
 pub fn claim_prize(ctx: Context<ClaimPrize>) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
-    let t = &mut ctx.accounts.tournament;
+    let tkey = ctx.accounts.tournament.key();
+    let mut t = ctx.accounts.tournament.load_mut()?;
     let player = &mut ctx.accounts.player;
     require!(now >= t.end_ts, LootlyError::TournamentNotEnded);
     let n = t.entry_count as usize;
-    require!(
-        t.entries[..n].iter().all(|e| e.next_idx == t.market_count),
-        LootlyError::ScoringIncomplete
-    );
+    let mc = t.market_count;
+    require!(t.entries[..n].iter().all(|e| e.next_idx == mc), LootlyError::ScoringIncomplete);
     let ei = t.entries[..n]
         .iter()
         .position(|e| e.player == player.owner)
@@ -121,7 +122,7 @@ pub fn claim_prize(ctx: Context<ClaimPrize>) -> Result<()> {
     let amount = (t.prize_pool as u128 * PRIZE_SPLIT_BPS[rank] as u128 / BPS as u128) as u64;
     t.prize_claimed |= 1 << rank;
     player.credits = player.credits.checked_add(amount).ok_or(LootlyError::Overflow)?;
-    emit!(PrizeClaimed { tournament: t.key(), player: player.owner, rank: rank as u8, amount });
+    emit!(PrizeClaimed { tournament: tkey, player: player.owner, rank: rank as u8, amount });
     Ok(())
 }
 

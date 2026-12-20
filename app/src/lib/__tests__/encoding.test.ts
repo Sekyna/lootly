@@ -63,3 +63,18 @@ test("Core AssetV1 decoder (owner + collection update authority)", () => {
   const a = A.decodeCoreAsset(d);
   assert.ok(a.owner.equals(owner)); assert.ok(a.collection!.equals(col)); assert.equal(a.name, "Nova Vale #1");
 });
+
+test("Tournament decoder matches zero-copy repr(C) layout", () => {
+  const p = Keypair.generate().publicKey, m = Keypair.generate().publicKey;
+  const w = new Writer().bytes(A.ACCOUNT_DISC("Tournament")).u64(4).i64(100).i64(200).u64(25).u64(900)
+    .bytes(Buffer.concat([Buffer.from("Quick Match"), Buffer.alloc(37)]));
+  for (let i = 0; i < 8; i++) w.pubkey(i === 0 ? m : PublicKey.default);
+  for (let i = 0; i < 64; i++) { w.pubkey(i === 0 ? p : PublicKey.default).u32(i === 0 ? 350 : 0).u16(1).u16(1).u8(1).bytes([0, 0, 0]); }
+  w.u8(1).u8(1).u8(1).u8(1).u8(0).u8(255).bytes([0, 0]);
+  const buf = w.toBuffer();
+  assert.equal(buf.length, A.TOURNAMENT_SIZE);
+  const t = A.decodeTournament(buf);
+  assert.equal(t.name, "Quick Match"); assert.equal(t.privatePicks, true); assert.equal(t.endTs, 200);
+  assert.equal(t.markets.length, 1); assert.ok(t.markets[0].equals(m));
+  assert.equal(t.entries.length, 1); assert.ok(t.entries[0].player.equals(p)); assert.equal(t.entries[0].points, 350);
+});

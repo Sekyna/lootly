@@ -94,8 +94,8 @@ pub struct RequestPackRandomness<'info> {
     pub opening: Account<'info, PackOpening>,
     #[account(seeds = [PACK_SEED, &[pack.id]], bump = pack.bump, constraint = pack.id == opening.pack_id @ LootlyError::BadPack)]
     pub pack: Account<'info, PackConfig>,
-    #[account(seeds = [CARDSET_SEED], bump = card_set.bump)]
-    pub card_set: Box<Account<'info, CardSet>>,
+    #[account(seeds = [CARDSET_SEED], bump = card_set.load()?.bump)]
+    pub card_set: AccountLoader<'info, CardSet>,
     /// CHECK: must be one of MagicBlock's published oracle queues.
     #[account(
         mut,
@@ -142,18 +142,19 @@ pub struct FulfillPack<'info> {
     #[account(mut)]
     pub opening: Account<'info, PackOpening>,
     pub pack: Account<'info, PackConfig>,
-    pub card_set: Box<Account<'info, CardSet>>,
+    pub card_set: AccountLoader<'info, CardSet>,
 }
 
 pub fn fulfill_pack(ctx: Context<FulfillPack>, randomness: [u8; 32]) -> Result<()> {
     let pack = &ctx.accounts.pack;
-    let set = &ctx.accounts.card_set;
+    let set_key = ctx.accounts.card_set.key();
+    let set = ctx.accounts.card_set.load()?;
     let o = &mut ctx.accounts.opening;
     // Exactly-once fulfilment.
     require!(o.status == opening_status::REQUESTED, LootlyError::NotRequested);
     require!(pack.id == o.pack_id, LootlyError::BadPack);
     require_keys_eq!(
-        set.key(),
+        set_key,
         Pubkey::find_program_address(&[CARDSET_SEED], &crate::ID).0,
         LootlyError::BadAccountData
     );
@@ -205,8 +206,8 @@ pub struct MintCard<'info> {
         has_one = owner
     )]
     pub opening: Account<'info, PackOpening>,
-    #[account(seeds = [CARDSET_SEED], bump = card_set.bump)]
-    pub card_set: Box<Account<'info, CardSet>>,
+    #[account(seeds = [CARDSET_SEED], bump = card_set.load()?.bump)]
+    pub card_set: AccountLoader<'info, CardSet>,
     /// CHECK: PDA signer; update authority of the LOOTLY collection.
     #[account(seeds = [AUTHORITY_SEED], bump = config.authority_bump)]
     pub authority: AccountInfo<'info>,
@@ -231,7 +232,7 @@ pub fn mint_card(ctx: Context<MintCard>, slot: u8) -> Result<()> {
     require!(o.minted_mask & (1 << slot) == 0, LootlyError::AlreadyMinted);
     o.minted_mask |= 1 << slot; // before CPI: no double mint even on re-entry
 
-    let tpl = ctx.accounts.card_set.templates[o.templates[slot as usize] as usize];
+    let tpl = ctx.accounts.card_set.load()?.templates[o.templates[slot as usize] as usize];
     let config = &mut ctx.accounts.config;
     config.cards_minted = config.cards_minted.checked_add(1).ok_or(LootlyError::Overflow)?;
     let serial = config.cards_minted;
