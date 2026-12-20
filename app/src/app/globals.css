@@ -1,0 +1,105 @@
+@import "tailwindcss";
+
+/* LOOTLY design tokens. Neutral + accent scales are runtime variables so the whole UI
+   switches theme with one class on <html>. Card art and pack art stay dark by design. */
+:root {
+  --ink-950: #07070c; --ink-900: #0b0b13; --ink-850: #10101a; --ink-800: #151521; --ink-700: #1d1d2c;
+  --ink-600: #29293b; --ink-500: #3a3a52; --ink-400: #6b6b86; --ink-300: #9a9ab3; --ink-200: #c9c9da; --ink-100: #ececf4;
+  --volt-300: #c1b3ff; --gold-300: #ffe199; --yes: #3ddc97; --no: #ff5c7a; --er: #36d1ff;
+  --glow-a: rgb(124 92 255 / 0.13); --glow-b: rgb(245 196 81 / 0.06);
+  color-scheme: dark;
+}
+html.light {
+  --ink-950: #f7f6fb; --ink-900: #ffffff; --ink-850: #f3f2f8; --ink-800: #ecebf3; --ink-700: #e2e0ec;
+  --ink-600: #d3d1e0; --ink-500: #b4b1c7; --ink-400: #7a7790; --ink-300: #55526b; --ink-200: #35334a; --ink-100: #15131f;
+  --volt-300: #5b3ee0; --gold-300: #9a6b00; --yes: #0f9d63; --no: #d93556; --er: #0a8fbf;
+  --glow-a: rgb(124 92 255 / 0.10); --glow-b: rgb(245 196 81 / 0.10);
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-ink-950: var(--ink-950);
+  --color-ink-900: var(--ink-900);
+  --color-ink-850: var(--ink-850);
+  --color-ink-800: var(--ink-800);
+  --color-ink-700: var(--ink-700);
+  --color-ink-600: var(--ink-600);
+  --color-ink-500: var(--ink-500);
+  --color-ink-400: var(--ink-400);
+  --color-ink-300: var(--ink-300);
+  --color-ink-200: var(--ink-200);
+  --color-ink-100: var(--ink-100);
+  --color-volt-300: var(--volt-300);
+  --color-gold-300: var(--gold-300);
+  --color-yes: var(--yes);
+  --color-no: var(--no);
+  --color-er: var(--er);
+}
+
+@theme {
+  --color-onyx: #07070c;
+  --color-volt-400: #9d86ff;
+  --color-volt-500: #7c5cff;
+  --color-volt-600: #6440f5;
+  --color-gold-400: #f5c451;
+  --color-gold-500: #d9a32a;
+
+  --font-display: var(--font-bricolage), ui-sans-serif, system-ui;
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+
+  --radius-card: 18px;
+  --animate-shimmer: shimmer 2.4s linear infinite;
+  --animate-pulse-dot: pulse-dot 1.6s ease-in-out infinite;
+
+  @keyframes shimmer {
+    0% { background-position: -200% 0; }
+    100% { background-position: 200% 0; }
+  }
+  @keyframes pulse-dot {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.35; transform: scale(0.8); }
+  }
+}
+
+
+body {
+  transition: background-color .25s, color .25s;
+  background: var(--color-ink-950);
+  color: var(--color-ink-100);
+  font-family: var(--font-sans);
+  font-feature-settings: "ss01", "cv11";
+}
+
+/* One restrained glow at the top of the canvas; no gradient soup elsewhere. */
+.canvas-glow {
+  background:
+    radial-gradient(60rem 28rem at 20% -10%, var(--glow-a), transparent 60%),
+    radial-gradient(40rem 20rem at 95% -5%, var(--glow-b), transparent 60%);
+}
+
+.panel {
+  background: var(--color-ink-900);
+  border: 1px solid var(--color-ink-700);
+  border-radius: var(--radius-card);
+}
+.panel-hover { transition: border-color .2s, transform .2s, background .2s; }
+html.light .panel { box-shadow: 0 1px 2px rgb(20 16 40 / .04), 0 8px 24px -12px rgb(20 16 40 / .08); }
+.panel-hover:hover { border-color: var(--color-ink-500); background: var(--color-ink-850); }
+
+.num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+.focus-ring:focus-visible { outline: 2px solid var(--color-volt-400); outline-offset: 2px; }
+
+.scrollbar-none::-webkit-scrollbar { display: none; }
+.scrollbar-none { scrollbar-width: none; }
+
+.foil {
+  background-image: linear-gradient(110deg, transparent 30%, rgb(255 255 255 / 0.18) 45%, transparent 60%);
+  background-size: 200% 100%;
+  animation: var(--animate-shimmer);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

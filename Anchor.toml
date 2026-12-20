@@ -1,0 +1,20 @@
+[toolchain]
+anchor_version = "1.0.2"
+solana_version = "3.1.9"
+
+[features]
+resolution = true
+skip-lint = false
+
+[programs.devnet]
+lootly = "CkPNt3bUfMkvTPwnDRE2r61RyELQs9ynxM6MwTeYQjCC"
+
+[programs.localnet]
+lootly = "CkPNt3bUfMkvTPwnDRE2r61RyELQs9ynxM6MwTeYQjCC"
+
+[provider]
+cluster = "devnet"
+wallet = "~/.config/solana/id.json"
+
+[scripts]
+test = "cd app && npm run test:program"

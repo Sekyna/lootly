@@ -1,0 +1,11 @@
+{
+  "name": "LOOTLY (Solana + Anchor + MagicBlock)",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+  "hostRequirements": { "cpus": 4, "memory": "8gb" },
+  "postCreateCommand": "bash scripts/setup-linux.sh",
+  "forwardPorts": [3000],
+  "portsAttributes": { "3000": { "label": "LOOTLY web app" } },
+  "customizations": {
+    "vscode": { "extensions": ["rust-lang.rust-analyzer", "dbaeumer.vscode-eslint", "bradlc.vscode-tailwindcss"] }
+  }
+}

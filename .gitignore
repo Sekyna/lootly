@@ -1,0 +1,21 @@
+# Rust / Anchor
+target/
+.anchor/
+**/*.rs.bk
+test-ledger/
+
+# Node / Next
+node_modules/
+app/.next/
+app/out/
+app/next-env.d.ts
+*.tsbuildinfo
+
+# Env & keys: never commit secrets or keypairs
+.env
+.env.*
+!.env.example
+*-keypair.json
+id.json
+
+.DS_Store
