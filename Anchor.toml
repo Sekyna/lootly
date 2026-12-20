@@ -7,10 +7,10 @@ resolution = true
 skip-lint = false
 
 [programs.devnet]
-lootly = "6MqbRfJNNWHJeRjn46agUwhPtGozZAUZYmPJkubgojQw"
+lootly = "2YJXyJ3QfidpXjo49HL41UxTrg4ShgEexWj1q94AbDzt"
 
 [programs.localnet]
-lootly = "6MqbRfJNNWHJeRjn46agUwhPtGozZAUZYmPJkubgojQw"
+lootly = "2YJXyJ3QfidpXjo49HL41UxTrg4ShgEexWj1q94AbDzt"
 
 [provider]
 cluster = "devnet"
@@ -18,3 +18,5 @@ wallet = "~/.config/solana/id.json"
 
 [scripts]
 test = "cd app && npm run test:program"
+
+[hooks]

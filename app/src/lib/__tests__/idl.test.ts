@@ -56,7 +56,7 @@ const notClientSide = new Set(["fulfill_pack", "process_undelegation"]);
 const remaining: Record<string, number> = { delegate_player: 1, delegate_market: 1, delegate_tournament: 1, delegate_private_round: 1 };
 
 test("IDL program id matches the configured program id", () => {
-  assert.equal(idl.address, "6MqbRfJNNWHJeRjn46agUwhPtGozZAUZYmPJkubgojQw");
+  assert.equal(idl.address, "2YJXyJ3QfidpXjo49HL41UxTrg4ShgEexWj1q94AbDzt");
 });
 
 test("every client-side IDL instruction has a builder", () => {
