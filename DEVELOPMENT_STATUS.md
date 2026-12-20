@@ -2,21 +2,20 @@
 
 _Last updated 2026-12-20._ **Verified** means it was run and passed in this environment. **Written, not run** means the code exists but could not be executed here.
 
-## Environment blocker (read first)
+## Build status (read first)
 
-The development machine runs Windows with no WSL. Rust, Solana/Agave and Anchor are not installed. As a result:
-
-- **The Anchor program has not been compiled yet.** It was written against the documented APIs of `ephemeral-rollups-sdk` 0.18.1. The account fields its macros inject were checked against the crate source. Expect a short round of compile fixes on the first `anchor build`.
-- **Nothing has been deployed to devnet.** No devnet transaction exists yet. The app runs in Demo mode until a program ID is configured.
-- Next step: install WSL2, Rust 1.89.0, Agave 3.1.9 and Anchor 1.0.2, then run `anchor build`, `cargo test -p lootly`, deploy, `scripts/seed-devnet.ts` and `npm run test:program`.
+- **The program compiles** in GitHub Codespaces (Rust 1.89.0, Agave 3.1.9, Anchor CLI 1.0.2, anchor-lang 1.2.2, ephemeral-rollups-sdk 0.18.2) with **0 errors and 0 SBF stack warnings**. CardSet, Tournament and PrivateRound are zero-copy so they never touch the 4 KB stack.
+- Rust unit tests (math.rs): 4/4 pass.
+- The generated IDL is committed at `app/src/lib/lootly/idl.json`; `idl.test.ts` checks all 36 client instruction builders and every account discriminator against it.
+- **Not deployed yet.** Next: fund the deploy wallet with devnet SOL, `anchor deploy`, run the seed script and the integration tests.
 
 ## Status by feature
 
 | Area | Status | Evidence |
 |---|---|---|
 | Architecture, account model, lifecycle | Done | `ARCHITECTURE.md` |
-| Anchor program (all modules) | Written, not run | `programs/lootly/src/**` |
-| Rust math unit tests | Written, not run | `math.rs` `#[cfg(test)]` |
+| Anchor program (all modules) | **Compiles** (0 errors, no stack overflows); not deployed | `anchor build` in Codespaces |
+| Rust math unit tests | **Verified** 4/4 | `cargo test -p lootly --lib` |
 | TS mirror of program math | **Verified** | `npm test`: payout, scoring, streaks, rarity draws, ranking |
 | Instruction and account encoding (borsh, Anchor discriminators, macro-injected account order) | **Verified** against the spec | `encoding.test.ts` |
 | Commit–reveal hash parity (TS vs Rust layout) | **Verified** (TS side) | `encoding.test.ts` |
