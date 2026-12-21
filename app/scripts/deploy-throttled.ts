@@ -223,8 +223,10 @@ async function main() {
     // ProgramData holds a 45-byte header then the code; grow it if the new code is larger.
     const current = (await conn.getAccountInfo(programData))!.data.length - PROGRAMDATA_META;
     if (so.length > current) {
-      await sendConfirmed([extendIx(programData, so.length - current)], [payer], "extend program");
-      console.log(`extended program by ${so.length - current} bytes`);
+      // The loader requires extensions of at least 10 KiB; the slack also covers future upgrades.
+      const add = Math.max(so.length - current, 10_240);
+      await sendConfirmed([extendIx(programData, add)], [payer], "extend program");
+      console.log(`extended program by ${add} bytes`);
     }
     const sig = await sendConfirmed([ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }), upgradeIx(buffer.publicKey, programData)], [payer], "upgrade");
     console.log(`UPGRADED ${program.publicKey.toBase58()}\nsignature ${sig}`);

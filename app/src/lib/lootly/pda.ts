@@ -2,7 +2,13 @@ import { PublicKey } from "@solana/web3.js";
 import { PROGRAM_ID } from "./program";
 
 const s = (x: string) => Buffer.from(x);
-const u64le = (n: bigint | number) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(n)); return b; };
+// Manual little-endian encoding: the browser Buffer polyfill has no writeBigUInt64LE.
+const u64le = (n: bigint | number) => {
+  const out = new Uint8Array(8);
+  let v = BigInt(n);
+  for (let i = 0; i < 8; i++) { out[i] = Number(v & 0xffn); v >>= 8n; }
+  return out;
+};
 const find = (seeds: (Buffer | Uint8Array)[], program = PROGRAM_ID) => PublicKey.findProgramAddressSync(seeds, program)[0];
 
 export const pda = {
