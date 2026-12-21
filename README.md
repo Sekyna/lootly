@@ -53,10 +53,15 @@ Open http://localhost:3000. If `NEXT_PUBLIC_LOOTLY_PROGRAM_ID` is not set, the a
 Prerequisites, as pinned by the MagicBlock docs: Rust 1.89.0, Solana/Agave 3.1.9, Anchor 1.0.2 and Node 24. On Windows, use WSL2 and run `bash scripts/setup-linux.sh` inside Ubuntu to install all of them. Or open the repo in GitHub Codespaces, which runs that script for you (see `.devcontainer/`).
 
 ```bash
-# 1. Build and deploy the program. target/deploy/lootly-keypair.json is already generated.
+# 1. Build. anchor build produces the IDL; devnet (Agave 4.x) only accepts SBPF v3
+#    for new deployments, so the deployable binary is built with newer platform-tools.
 anchor build
 anchor keys sync          # make sure declare_id! matches the keypair
-anchor deploy --provider.cluster devnet
+cargo build-sbf --manifest-path programs/lootly/Cargo.toml --arch v3 --tools-version v1.58 --sbf-out-dir target/deploy
+
+#    Deploy. The free devnet RPC rate-limits `solana program deploy`'s burst of writes;
+#    this paced deployer uses the same upgradeable-loader instructions and is resumable.
+cd app && PAYER_KEYPAIR=~/.config/solana/id.json npx tsx scripts/deploy-throttled.ts ../target/deploy/lootly.so ../target/deploy/lootly-keypair.json && cd ..
 
 # 2. Configure the app
 cp app/.env.example app/.env.local   # set NEXT_PUBLIC_LOOTLY_PROGRAM_ID and NEXT_PUBLIC_SITE_URL
