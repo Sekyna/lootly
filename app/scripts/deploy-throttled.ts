@@ -8,7 +8,7 @@
 //
 //   npx tsx scripts/deploy-throttled.ts ../target/deploy/lootly.so ../target/deploy/lootly-keypair.json
 // Env: SOLANA_RPC (default devnet), PAYER_KEYPAIR (default ~/.config/solana/id.json),
-//      CONCURRENCY (default 6), BUFFER_KEYPAIR (resume into an existing buffer).
+//      RATE tx/s (default 4), MAX_INFLIGHT (default 60), BUFFER_KEYPAIR (resume).
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import {
@@ -25,12 +25,13 @@ const CHUNK = 900;
 const [soPath, programKpPath] = process.argv.slice(2);
 if (!soPath || !programKpPath) throw new Error("usage: deploy-throttled.ts <program.so> <program-keypair.json>");
 const rpc = process.env.SOLANA_RPC ?? "https://api.devnet.solana.com";
-const conn = new Connection(rpc, "confirmed");
+const conn = new Connection(rpc, { commitment: "confirmed", disableRetryOnRateLimit: true });
 const loadKp = (p: string) => Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(p.replace(/^~/, homedir()), "utf8"))));
 const payer = loadKp(process.env.PAYER_KEYPAIR ?? "~/.config/solana/id.json");
 const program = loadKp(programKpPath);
 const so = readFileSync(soPath);
-const concurrency = Number(process.env.CONCURRENCY ?? 6);
+const rate = Number(process.env.RATE ?? 4); // write transactions per second
+const maxInflight = Number(process.env.MAX_INFLIGHT ?? 60);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function u32(n: number) { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; }
@@ -43,6 +44,15 @@ const initBufferIx = (buffer: PublicKey) => new TransactionInstruction({
 const writeIx = (buffer: PublicKey, offset: number, bytes: Buffer) => new TransactionInstruction({
   programId: LOADER, data: Buffer.concat([u32(1), u32(offset), u64(bytes.length), bytes]),
   keys: [{ pubkey: buffer, isSigner: false, isWritable: true }, { pubkey: payer.publicKey, isSigner: true, isWritable: false }],
+});
+/** Loader Close (tag 5): refunds a buffer's lamports to the payer. */
+const closeBufferIx = (buffer: PublicKey) => new TransactionInstruction({
+  programId: LOADER, data: u32(5),
+  keys: [
+    { pubkey: buffer, isSigner: false, isWritable: true },
+    { pubkey: payer.publicKey, isSigner: false, isWritable: true },
+    { pubkey: payer.publicKey, isSigner: true, isWritable: false },
+  ],
 });
 const deployIx = (buffer: PublicKey, programData: PublicKey, maxLen: number) => new TransactionInstruction({
   programId: LOADER, data: Buffer.concat([u32(2), u64(maxLen)]),
@@ -83,6 +93,56 @@ async function sendConfirmed(ixs: TransactionInstruction[], signers: Keypair[], 
   throw new Error(`${label}: not confirmed after ${attempts} attempts`);
 }
 
+/** Send writes at a fixed rate and confirm them with one batched status call every 3s. */
+async function writeChunks(buffer: PublicKey, offsets: number[]) {
+  const queue = [...offsets];
+  const pending = new Map<string, { off: number; at: number }>();
+  let blockhash = (await conn.getLatestBlockhash("confirmed")).blockhash;
+  let bhAt = Date.now(), lastPoll = 0, done = 0, backoffUntil = 0;
+  const total = offsets.length;
+  while (queue.length || pending.size) {
+    const now = Date.now();
+    if (now - bhAt > 20_000) {
+      blockhash = (await conn.getLatestBlockhash("confirmed").catch(() => ({ blockhash })))?.blockhash ?? blockhash;
+      bhAt = now;
+    }
+    // Send one write if we are under the in-flight cap and not backing off.
+    if (queue.length && pending.size < maxInflight && now >= backoffUntil) {
+      const off = queue.shift()!;
+      const tx = new Transaction({ feePayer: payer.publicKey, recentBlockhash: blockhash }).add(writeIx(buffer, off, so.subarray(off, off + CHUNK)));
+      tx.sign(payer);
+      try {
+        const sig = await conn.sendRawTransaction(tx.serialize(), { skipPreflight: true, maxRetries: 3 });
+        pending.set(sig, { off, at: Date.now() });
+      } catch {
+        queue.unshift(off);
+        backoffUntil = Date.now() + 3000; // rate limited: pause sending
+      }
+    }
+    // One batched status query for everything in flight.
+    if (pending.size && now - lastPoll > 3000) {
+      lastPoll = now;
+      const sigs = [...pending.keys()].slice(0, 256);
+      const st = await conn.getSignatureStatuses(sigs).catch(() => null);
+      if (st) {
+        sigs.forEach((sig, i) => {
+          const v = st.value[i];
+          const item = pending.get(sig)!;
+          if (v && !v.err && (v.confirmationStatus === "confirmed" || v.confirmationStatus === "finalized")) {
+            pending.delete(sig); done++;
+            if (done % 50 === 0 || done === total) console.log(`  confirmed ${done}/${total}`);
+          } else if (v?.err || Date.now() - item.at > 60_000) {
+            pending.delete(sig); queue.push(item.off); // failed or dropped: resend later
+          }
+        });
+      } else {
+        backoffUntil = Date.now() + 3000;
+      }
+    }
+    await sleep(1000 / rate);
+  }
+}
+
 async function main() {
   if ((await conn.getAccountInfo(program.publicKey))?.executable) {
     console.log(`Program ${program.publicKey.toBase58()} is already deployed.`);
@@ -101,7 +161,16 @@ async function main() {
     writeFileSync(bufPath, JSON.stringify(Array.from(buffer.secretKey)));
     console.log(`buffer ${buffer.publicKey.toBase58()} (keypair saved to ${bufPath})`);
   }
-  const bufInfo = await conn.getAccountInfo(buffer.publicKey);
+  let bufInfo = await conn.getAccountInfo(buffer.publicKey);
+  if (bufInfo && bufInfo.data.length !== BUFFER_META + so.length) {
+    // Binary changed size since this buffer was made: refund it and start a fresh one.
+    await sendConfirmed([closeBufferIx(buffer.publicKey)], [payer], "close stale buffer");
+    console.log(`closed stale buffer ${buffer.publicKey.toBase58()} (size changed)`);
+    buffer = Keypair.generate();
+    writeFileSync(bufPath, JSON.stringify(Array.from(buffer.secretKey)));
+    console.log(`new buffer ${buffer.publicKey.toBase58()}`);
+    bufInfo = null;
+  }
   if (!bufInfo) {
     const space = BUFFER_META + so.length;
     const lamports = await conn.getMinimumBalanceForRentExemption(space);
@@ -120,17 +189,8 @@ async function main() {
     const have = onChain.subarray(BUFFER_META + off, BUFFER_META + off + want.length);
     if (!have.equals(want)) todo.push(off);
   }
-  console.log(`${todo.length} of ${Math.ceil(so.length / CHUNK)} chunks to write (concurrency ${concurrency})`);
-  let done = 0;
-  const queue = [...todo];
-  await Promise.all(Array.from({ length: concurrency }, async () => {
-    while (queue.length) {
-      const off = queue.shift()!;
-      await sendConfirmed([writeIx(buffer.publicKey, off, so.subarray(off, off + CHUNK))], [payer], `write @${off}`);
-      done++;
-      if (done % 25 === 0 || done === todo.length) console.log(`  wrote ${done}/${todo.length}`);
-    }
-  }));
+  console.log(`${todo.length} of ${Math.ceil(so.length / CHUNK)} chunks to write (${rate} tx/s, max ${maxInflight} in flight)`);
+  await writeChunks(buffer.publicKey, todo);
 
   // 3. Verify every byte before deploying
   const final = (await conn.getAccountInfo(buffer.publicKey))!.data.subarray(BUFFER_META, BUFFER_META + so.length);
