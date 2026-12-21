@@ -11,6 +11,7 @@ import { useLootly } from "@/components/providers";
 import { Badge, Button, cx, Eyebrow, fmtSol, Panel, SectionTitle } from "@/components/ui";
 import { CARD_TEMPLATES, RARITIES, RARITY_COLORS } from "@/lib/lootly/catalog";
 import { deriveDraws } from "@/lib/lootly/math";
+import { packImageSrc } from "@/lib/lootly/pack-svg";
 import { explorerTx } from "@/lib/magicblock/endpoints";
 import type { OpeningView, PackView, TemplateView } from "@/lib/data/types";
 
@@ -59,18 +60,12 @@ export default function Packs() {
 }
 
 function PackArt({ pack, small }: { pack: PackView; small?: boolean }) {
-  const gold = pack.id === 1;
+  const glow = pack.id === 1 ? "rgb(245 196 81 / .35)" : "rgb(124 92 255 / .35)";
   return (
-    <div className={cx("relative overflow-hidden rounded-xl ring-1", small ? "h-20 w-14" : "h-80 w-56", gold ? "bg-gradient-to-br from-gold-500/50 via-[#1a1626] to-onyx ring-gold-400/40" : "bg-gradient-to-br from-volt-600/50 via-[#1a1626] to-onyx ring-volt-500/40")}>
-      <div className="foil absolute inset-0" />
-      {!small && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-3">
-          <span className="font-display text-xs font-bold tracking-[0.3em] text-white/70">LOOTLY · S1</span>
-          <span className={cx("font-display text-3xl font-bold", gold ? "text-[#ffe199]" : "text-[#c1b3ff]")}>{pack.name.split(" ")[0]}</span>
-          <span className="text-xs text-white/60">{pack.cards} cards</span>
-        </div>
-      )}
-    </div>
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={packImageSrc(pack.id, pack.name, pack.cards)} alt={pack.name} draggable={false}
+      className={cx("select-none", small ? "h-20 w-[53px]" : "h-80 w-[213px]")}
+      style={{ filter: `drop-shadow(0 ${small ? 6 : 18}px ${small ? 12 : 36}px ${glow})` }} />
   );
 }
 
