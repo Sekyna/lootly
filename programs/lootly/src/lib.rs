@@ -18,7 +18,7 @@ pub mod state;
 
 pub use instructions::*;
 
-declare_id!("2YJXyJ3QfidpXjo49HL41UxTrg4ShgEexWj1q94AbDzt");
+declare_id!("CkPNt3bUfMkvTPwnDRE2r61RyELQs9ynxM6MwTeYQjCC");
 
 #[ephemeral]
 #[program]
