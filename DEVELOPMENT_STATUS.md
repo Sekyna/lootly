@@ -2,19 +2,21 @@
 
 _Last updated 2026-12-20._ **Verified** means it was run and passed in this environment. **Written, not run** means the code exists but could not be executed here.
 
-## Build status (read first)
+## Live on devnet (read first)
 
-- **The program compiles** in GitHub Codespaces (Rust 1.89.0, Agave 3.1.9, Anchor CLI 1.0.2, anchor-lang 1.2.2, ephemeral-rollups-sdk 0.18.2) with **0 errors and 0 SBF stack warnings**. CardSet, Tournament and PrivateRound are zero-copy so they never touch the 4 KB stack.
-- Rust unit tests (math.rs): 4/4 pass.
-- The generated IDL is committed at `app/src/lib/lootly/idl.json`; `idl.test.ts` checks all 36 client instruction builders and every account discriminator against it.
-- **Not deployed yet.** Next: fund the deploy wallet with devnet SOL, `anchor deploy`, run the seed script and the integration tests.
+- **Program:** `CkPNt3bUfMkvTPwnDRE2r61RyELQs9ynxM6MwTeYQjCC` on Solana devnet, built for **SBPF v3** (devnet's Agave 4.x no longer accepts v0 deployments) with platform-tools v1.58. Upgrade authority / admin / resolver: `8qc4De6wY8NETzUEe22kRrUiT5rmJSYGH1Vwuibry2hV` (keypair only on the deploy machine, git-ignored).
+- **Web app:** https://lootly-xyz.vercel.app (Vercel, project `lootly-xyz`), reading devnet + the MagicBlock ER.
+- **Seeded:** Core collection, config, 25 card templates, 2 packs, 6 live markets and 4 tournaments (incl. blind picks with 2 private rounds). Markets, tournaments and private rounds are **delegated to the MagicBlock devnet ER** (`devnet-as`, validator `MAS1…`); `scripts/check-devnet.ts` shows them on the ER and the Magic Router reports them delegated.
+- **Verified on chain (`scripts/smoke-devnet.ts`):** init_player and delegate_player on Solana, then **buy_position on the Ephemeral Rollup** — the pool and player credits update on the ER, the ER accepts a normal wallet as fee payer.
+- **Not yet exercised on devnet:** VRF pack opening + Core mint, resolution → claim, tournament scoring, private picks, marketplace. These are next.
+- Build: 0 errors, 0 SBF stack warnings; Rust unit tests 4/4; app tests 56/56 incl. the IDL conformance test.
 
-## Status by feature
+## Status by feature## Status by feature
 
 | Area | Status | Evidence |
 |---|---|---|
 | Architecture, account model, lifecycle | Done | `ARCHITECTURE.md` |
-| Anchor program (all modules) | **Compiles** (0 errors, no stack overflows); not deployed | `anchor build` in Codespaces |
+| Anchor program (all modules) | **Deployed to devnet** (SBPF v3) | `CkPNt3bU…` |
 | Rust math unit tests | **Verified** 4/4 | `cargo test -p lootly --lib` |
 | TS mirror of program math | **Verified** | `npm test`: payout, scoring, streaks, rarity draws, ranking |
 | Instruction and account encoding (borsh, Anchor discriminators, macro-injected account order) | **Verified** against the spec | `encoding.test.ts` |
@@ -23,8 +25,8 @@ _Last updated 2026-12-20._ **Verified** means it was run and passed in this envi
 | Demo lifecycle: trade → close → propose → challenge → finalize → claim once; tournament scoring and prize; blind picks | **Verified** | `demo-flow.test.ts` |
 | Frontend: typecheck, lint, production build | **Verified** | `tsc`, `eslint` (0 problems), `next build` |
 | Frontend in browser (demo): profile, pack open/reveal/mint, buy position, tournament entry, mobile layout | **Verified** manually in the browser pane | - |
-| ChainService (devnet client), router, ER subscriptions | Written, not run | Needs a deployed program |
-| Seed script | Written, not run | `app/scripts/seed-devnet.ts` |
+| ChainService (devnet client), router, ER subscriptions | Reads verified against devnet + ER; UI writes not yet exercised | `check-devnet.ts`, live site |
+| Seed script | **Ran on devnet** (resumable per item) | `app/scripts/seed-devnet.ts` |
 | Program integration tests | Written, not run | `app/tests/program.int.test.ts` |
 
 ## P0 checklist
