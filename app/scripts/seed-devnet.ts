@@ -13,6 +13,7 @@ import { pda } from "../src/lib/lootly/pda";
 import { CHAIN_ENABLED, PROGRAM_ID } from "../src/lib/lootly/program";
 import { MPL_CORE_ID, SOLANA_RPC } from "../src/lib/magicblock/endpoints";
 import { MARKET_SEEDS, TOURNAMENT_SEEDS } from "../src/lib/data/seeds";
+import { DELEGATION_PROGRAM_ID } from "@magicblock-labs/ephemeral-rollups-sdk";
 
 const SITE = (process.env.NEXT_PUBLIC_SITE_URL ?? "").replace(/\/$/, "");
 const CHALLENGE_WINDOW = Number(process.env.CHALLENGE_WINDOW ?? 600);
@@ -21,10 +22,21 @@ const path = (process.env.ADMIN_KEYPAIR ?? "~/.config/solana/id.json").replace(/
 const admin = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(path, "utf8"))));
 
 async function send(label: string, ixs: TransactionInstruction[], signers: Keypair[] = []) {
-  const sig = await sendAndConfirmTransaction(conn, new Transaction().add(...ixs), [admin, ...signers], { commitment: "confirmed" });
-  console.log(`✓ ${label}  ${sig}`);
-  return sig;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const sig = await sendAndConfirmTransaction(conn, new Transaction().add(...ixs), [admin, ...signers], { commitment: "confirmed" });
+      console.log(`✓ ${label}  ${sig}`);
+      return sig;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      // On-chain program errors are final; RPC/network hiccups are retried.
+      if (attempt >= 6 || /custom program error|Error Code|already in use|insufficient/i.test(msg)) throw e;
+      console.log(`  retry ${label} (${msg.slice(0, 60)})`);
+      await new Promise((res) => setTimeout(res, 3000 * attempt));
+    }
+  }
 }
+const isDelegated = async (k: PublicKey) => (await conn.getAccountInfo(k))?.owner.equals(DELEGATION_PROGRAM_ID) ?? false;
 const exists = async (k: PublicKey) => !!(await conn.getAccountInfo(k));
 
 /** Metaplex Core CreateCollectionV1 (discriminator 1). Layout from @metaplex-foundation/mpl-core 1.10. */
@@ -66,41 +78,47 @@ async function main() {
   for (const p of DEFAULT_PACKS) {
     if (!(await exists(pda.pack(p.id)))) await send(`create_pack ${p.name}`, [I.createPackIx(admin.publicKey, p.id, BigInt(p.priceLamports), p.cards, p.weights)]);
   }
-  // 4. Markets (only those that are still open), created on Solana then delegated to the ER
+  // 4. Markets (only those still open), created on Solana then delegated to the ER.
+  //    Resumable per item: market i always gets id i, so a rerun creates what is missing
+  //    and delegates what is not yet delegated.
   const now = Math.floor(Date.now() / 1000);
   const created = new Map<string, PublicKey>();
-  let cfg = decodeConfig((await conn.getAccountInfo(pda.config()))!.data);
-  if (cfg.nextMarketId === 0n) {
-    for (const s of MARKET_SEEDS.filter((m) => m.closeIn > 0)) {
-      cfg = decodeConfig((await conn.getAccountInfo(pda.config()))!.data);
-      const id = cfg.nextMarketId;
-      await send(`create_market ${s.slug}`, [I.createMarketIx(admin.publicKey, id, {
+  const openSeeds = MARKET_SEEDS.filter((m) => m.closeIn > 0);
+  for (let i = 0; i < openSeeds.length; i++) {
+    const s = openSeeds[i];
+    const key = pda.market(i);
+    if (!(await exists(key))) {
+      const cfg = decodeConfig((await conn.getAccountInfo(pda.config()))!.data);
+      if (cfg.nextMarketId !== BigInt(i)) throw new Error(`market id drift: expected ${i}, config says ${cfg.nextMarketId}`);
+      await send(`create_market ${s.slug}`, [I.createMarketIx(admin.publicKey, BigInt(i), {
         category: s.category, title: s.title, criteriaUri: `${SITE}/api/market-meta/${s.slug}`, openTs: now + s.openIn, closeTs: now + s.closeIn,
       })]);
-      await send(`delegate_market ${id}`, [I.delegateMarketIx(admin.publicKey, id)]);
-      created.set(s.slug, pda.market(id));
     }
+    if (!(await isDelegated(key))) await send(`delegate_market ${i}`, [I.delegateMarketIx(admin.publicKey, BigInt(i))]);
+    created.set(s.slug, key);
   }
-  // 5. Tournaments
-  cfg = decodeConfig((await conn.getAccountInfo(pda.config()))!.data);
-  if (cfg.nextTournamentId === 0n && created.size) {
-    for (const t of TOURNAMENT_SEEDS) {
-      const markets = t.markets.map((s) => created.get(s)).filter((k): k is PublicKey => !!k);
-      if (!markets.length) continue;
-      cfg = decodeConfig((await conn.getAccountInfo(pda.config()))!.data);
-      const id = cfg.nextTournamentId;
-      await send(`create_tournament ${t.name}`, [I.createTournamentIx(admin.publicKey, id, markets, {
+  // 5. Tournaments (same per-item resume rule)
+  for (let j = 0; j < TOURNAMENT_SEEDS.length; j++) {
+    const t = TOURNAMENT_SEEDS[j];
+    const markets = t.markets.map((slug) => created.get(slug)).filter((k): k is PublicKey => !!k);
+    if (!markets.length) continue;
+    const tk = pda.tournament(j);
+    if (!(await exists(tk))) {
+      const cfg = decodeConfig((await conn.getAccountInfo(pda.config()))!.data);
+      if (cfg.nextTournamentId !== BigInt(j)) throw new Error(`tournament id drift: expected ${j}, config says ${cfg.nextTournamentId}`);
+      await send(`create_tournament ${t.name}`, [I.createTournamentIx(admin.publicKey, BigInt(j), markets, {
         name: t.name, format: t.format, privatePicks: t.privatePicks, startTs: now + t.startIn, endTs: now + t.endIn,
         entryFee: BigInt(t.entryFee), bonusPrize: BigInt(t.bonusPrize),
       })]);
-      const tk = pda.tournament(id);
-      if (t.privatePicks) {
-        for (let i = 0; i < markets.length; i++) {
-          await send(`private round ${i}`, [I.createPrivateRoundIx(admin.publicKey, tk, i), I.delegatePrivateRoundIx(admin.publicKey, tk, i)]);
-        }
-      }
-      await send(`delegate_tournament ${id}`, [I.delegateTournamentIx(admin.publicKey, id)]);
     }
+    if (t.privatePicks) {
+      for (let i = 0; i < markets.length; i++) {
+        const rk = pda.privateRound(tk, i);
+        if (!(await exists(rk))) await send(`private round ${j}.${i}`, [I.createPrivateRoundIx(admin.publicKey, tk, i)]);
+        if (!(await isDelegated(rk))) await send(`delegate private round ${j}.${i}`, [I.delegatePrivateRoundIx(admin.publicKey, tk, i)]);
+      }
+    }
+    if (!(await isDelegated(tk))) await send(`delegate_tournament ${j}`, [I.delegateTournamentIx(admin.publicKey, BigInt(j))]);
   }
   console.log("Done. Start the app with the same NEXT_PUBLIC_LOOTLY_PROGRAM_ID.");
 }

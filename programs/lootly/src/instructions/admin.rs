@@ -1,4 +1,5 @@
 use anchor_lang::prelude::*;
+use anchor_lang::Discriminator;
 
 use crate::constants::*;
 use crate::errors::LootlyError;
@@ -142,8 +143,7 @@ pub fn create_tournament<'info>(
     let config = &mut ctx.accounts.config;
     let mut t = ctx.accounts.tournament.load_init()?;
     for (i, acc) in ctx.remaining_accounts.iter().enumerate() {
-        // Validates owner + discriminator.
-        let _m: Account<Market> = Account::try_from(acc)?;
+        verify_market(acc)?;
         t.markets[i] = acc.key();
     }
     t.id = config.next_tournament_id;
@@ -160,6 +160,23 @@ pub fn create_tournament<'info>(
     t.bump = ctx.bumps.tournament;
     config.next_tournament_id =
         config.next_tournament_id.checked_add(1).ok_or(LootlyError::Overflow)?;
+    Ok(())
+}
+
+/// A tournament may reference markets that are already delegated to the ER, where the
+/// delegation program temporarily owns them (their data is unchanged). Accept either owner,
+/// but require LOOTLY's Market discriminator and that the address is the market PDA for the
+/// id stored in the account, so arbitrary accounts cannot be passed off as markets.
+fn verify_market(acc: &AccountInfo) -> Result<()> {
+    require!(
+        *acc.owner == crate::ID || *acc.owner == DELEGATION_PROGRAM_ID,
+        LootlyError::BadAccountData
+    );
+    let data = acc.try_borrow_data()?;
+    require!(data.len() >= 16 && data[..8] == *Market::DISCRIMINATOR, LootlyError::BadAccountData);
+    let id = u64::from_le_bytes(data[8..16].try_into().unwrap());
+    let (expected, _) = Pubkey::find_program_address(&[MARKET_SEED, &id.to_le_bytes()], &crate::ID);
+    require_keys_eq!(acc.key(), expected, LootlyError::BadAccountData);
     Ok(())
 }
 

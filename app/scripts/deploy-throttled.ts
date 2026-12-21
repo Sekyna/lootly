@@ -45,6 +45,29 @@ const writeIx = (buffer: PublicKey, offset: number, bytes: Buffer) => new Transa
   programId: LOADER, data: Buffer.concat([u32(1), u32(offset), u64(bytes.length), bytes]),
   keys: [{ pubkey: buffer, isSigner: false, isWritable: true }, { pubkey: payer.publicKey, isSigner: true, isWritable: false }],
 });
+/** Loader Upgrade (tag 3): replace the program's code with the buffer's. Spill gets the buffer's lamports. */
+const upgradeIx = (buffer: PublicKey, programData: PublicKey) => new TransactionInstruction({
+  programId: LOADER, data: u32(3),
+  keys: [
+    { pubkey: programData, isSigner: false, isWritable: true },
+    { pubkey: program.publicKey, isSigner: false, isWritable: true },
+    { pubkey: buffer, isSigner: false, isWritable: true },
+    { pubkey: payer.publicKey, isSigner: false, isWritable: true },
+    { pubkey: SYSVAR_RENT_PUBKEY, isSigner: false, isWritable: false },
+    { pubkey: SYSVAR_CLOCK_PUBKEY, isSigner: false, isWritable: false },
+    { pubkey: payer.publicKey, isSigner: true, isWritable: false },
+  ],
+});
+/** Loader ExtendProgram (tag 6): grow ProgramData when the new binary is larger. */
+const extendIx = (programData: PublicKey, additional: number) => new TransactionInstruction({
+  programId: LOADER, data: Buffer.concat([u32(6), u32(additional)]),
+  keys: [
+    { pubkey: programData, isSigner: false, isWritable: true },
+    { pubkey: program.publicKey, isSigner: false, isWritable: true },
+    { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+    { pubkey: payer.publicKey, isSigner: true, isWritable: true },
+  ],
+});
 /** Loader Close (tag 5): refunds a buffer's lamports to the payer. */
 const closeBufferIx = (buffer: PublicKey) => new TransactionInstruction({
   programId: LOADER, data: u32(5),
@@ -144,16 +167,15 @@ async function writeChunks(buffer: PublicKey, offsets: number[]) {
 }
 
 async function main() {
-  if ((await conn.getAccountInfo(program.publicKey))?.executable) {
-    console.log(`Program ${program.publicKey.toBase58()} is already deployed.`);
-    return;
-  }
+  const [programData] = PublicKey.findProgramAddressSync([program.publicKey.toBuffer()], LOADER);
+  const upgrading = !!(await conn.getAccountInfo(program.publicKey))?.executable;
+  if (upgrading) console.log(`Program ${program.publicKey.toBase58()} exists: upgrading in place`);
   console.log(`RPC ${rpc}\npayer ${payer.publicKey.toBase58()}\nprogram ${program.publicKey.toBase58()}\nsize ${so.length} bytes`);
 
   // 1. Buffer (resumable: the buffer keypair is saved before anything is sent)
   const bufPath = process.env.BUFFER_KEYPAIR ?? "/tmp/lootly-buffer.json";
   let buffer: Keypair;
-  if (existsSync(bufPath)) {
+  if (existsSync(bufPath) && readFileSync(bufPath, "utf8").trim()) {
     buffer = loadKp(bufPath);
     console.log(`resuming buffer ${buffer.publicKey.toBase58()}`);
   } else {
@@ -197,8 +219,20 @@ async function main() {
   if (!Buffer.from(final).equals(so)) throw new Error("buffer verification failed; rerun to resume");
   console.log("buffer verified");
 
+  if (upgrading) {
+    // ProgramData holds a 45-byte header then the code; grow it if the new code is larger.
+    const current = (await conn.getAccountInfo(programData))!.data.length - PROGRAMDATA_META;
+    if (so.length > current) {
+      await sendConfirmed([extendIx(programData, so.length - current)], [payer], "extend program");
+      console.log(`extended program by ${so.length - current} bytes`);
+    }
+    const sig = await sendConfirmed([ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }), upgradeIx(buffer.publicKey, programData)], [payer], "upgrade");
+    console.log(`UPGRADED ${program.publicKey.toBase58()}\nsignature ${sig}`);
+    if (existsSync(bufPath)) writeFileSync(bufPath, ""); // buffer is consumed by the upgrade
+    return;
+  }
+
   // 4. Program account + deploy
-  const [programData] = PublicKey.findProgramAddressSync([program.publicKey.toBuffer()], LOADER);
   const programLamports = await conn.getMinimumBalanceForRentExemption(PROGRAM_SIZE);
   console.log(`programdata will hold ${(await conn.getMinimumBalanceForRentExemption(PROGRAMDATA_META + so.length)) / 1e9} SOL (buffer rent is refunded)`);
   const sig = await sendConfirmed([

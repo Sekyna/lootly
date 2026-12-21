@@ -46,3 +46,5 @@ pub const PRIZE_SPLIT_BPS: [u64; 3] = [5_000, 3_000, 2_000];
 // ---- External programs -----------------------------------------------------
 /// Metaplex Core (same id on devnet and mainnet).
 pub const MPL_CORE_ID: Pubkey = pubkey!("CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d");
+/// MagicBlock delegation program: owns LOOTLY accounts while they live on the ER.
+pub const DELEGATION_PROGRAM_ID: Pubkey = pubkey!("DELeGGvXpWV2fqJUhqcF5ZSYMS4JTLjteaAMARRSaeSh");
